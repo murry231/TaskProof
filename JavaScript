@@ -1,0 +1,118 @@
+import { useState, useEffect } from "react";
+
+// ── seed data ────────────────────────────────────────────────────────────────
+const SEED_TASKS = [
+  { id:"t1", title:"Build a REST API for user auth", reward:180, status:"completed", category:"Development", deadline:"2026-05-15", poster:"0xA1b2...3C4d", createdAt:"2026-04-01T00:00:00Z" },
+  { id:"t2", title:"Design a SaaS landing page", reward:120, status:"in-review", category:"Design", deadline:"2026-05-20", poster:"0xA1b2...3C4d", createdAt:"2026-04-03T00:00:00Z" },
+  { id:"t3", title:"Write a smart contract audit", reward:300, status:"open", category:"Audit", deadline:"2026-06-01", poster:"0xDead...Beef", createdAt:"2026-04-05T00:00:00Z" },
+  { id:"t4", title:"Research DeFi yield strategies", reward:80, status:"completed", category:"Research", deadline:"2026-05-10", poster:"0xA1b2...3C4d", createdAt:"2026-04-07T00:00:00Z" },
+  { id:"t5", title:"Audit Uniswap V3 fee calculations", reward:200, status:"open", category:"Audit", deadline:"2026-06-10", poster:"0xDead...Beef", createdAt:"2026-04-09T00:00:00Z" },
+];
+
+const SEED_SUBS = [
+  { id:"s1", taskId:"t1", taskTitle:"Build a REST API for user auth", reward:180, type:"url", proof:"https://github.com/worker/auth-api", status:"approved", confidence:91, submittedAt:"2026-04-10T00:00:00Z" },
+  { id:"s2", taskId:"t2", taskTitle:"Design a SaaS landing page", reward:120, type:"url", proof:"https://figma.com/file/xyz/landing", status:"pending", confidence:null, submittedAt:"2026-04-11T00:00:00Z" },
+  { id:"s3", taskId:"t3", taskTitle:"Write a smart contract audit", reward:300, type:"text", proof:"Found 2 vulns", status:"rejected", confidence:72, submittedAt:"2026-04-12T00:00:00Z" },
+  { id:"s4", taskId:"t4", taskTitle:"Research DeFi yield strategies", reward:80, type:"text", proof:"Top 5 protocols", status:"paid", confidence:84, submittedAt:"2026-04-13T00:00:00Z" },
+  { id:"s5", taskId:"t5", taskTitle:"Audit Uniswap V3 fee calculations", reward:200, type:"url", proof:"https://github.com/worker/uni-audit", status:"approved", confidence:95, submittedAt:"2026-04-14T00:00:00Z" },
+];
+
+const SEED_PAYMENTS = [
+  { id:"p1", subId:"s1", taskTitle:"Build a REST API for user auth", amount:180, txHash:"0xabc123def456", timestamp: Date.now() - 86400000 * 2 },
+  { id:"p2", subId:"s4", taskTitle:"Research DeFi yield strategies", amount:80, txHash:"0x789abc123def", timestamp: Date.now() - 86400000 },
+];
+
+const WALLET = "0xA1b2...3C4d";
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+const shortHash = h => h ? `${h.slice(0,6)}...${h.slice(-4)}` : "";
+const fmtFull = ts => new Date(ts).toLocaleString();
+
+// ── fixed store hook ─────────────────────────────────────────────────────────
+function useStore(key, seed) {
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const local = localStorage.getItem(key);
+        setData(local ? JSON.parse(local) : seed);
+      } catch {
+        setData(seed);
+      }
+    };
+    load();
+  }, [key]);
+
+  useEffect(() => {
+    if (data) {
+      localStorage.setItem(key, JSON.stringify(data));
+    }
+  }, [data, key]);
+
+  return data;
+}
+
+// ── main ─────────────────────────────────────────────────────────────────────
+export default function App() {
+  const tasks = useStore("tasks", SEED_TASKS);
+  const subs = useStore("subs", SEED_SUBS);
+  const payments = useStore("payments", SEED_PAYMENTS);
+
+  if (!tasks || !subs || !payments) return <div>Loading...</div>;
+
+  const myTasks = tasks.filter(t => t.poster === WALLET);
+  const mySubs = subs;
+
+  const myApproved = mySubs.filter(s => s.status === "approved" || s.status === "paid");
+  const myPending = mySubs.filter(s => s.status === "pending");
+  const myRejected = mySubs.filter(s => s.status === "rejected");
+
+  const totalEarned = payments.reduce((a, p) => a + p.amount, 0);
+  const claimable = mySubs.filter(s => s.status === "approved").reduce((a, s) => a + s.reward, 0);
+
+  const successRate = mySubs.length
+    ? Math.round((myApproved.length / mySubs.length) * 100)
+    : 0;
+
+  // ── fixed activity sorting ───────────────────────────────────────────────
+  const activity = [
+    ...payments.map(p => ({
+      text: `Received ${p.amount} USDC`,
+      ts: p.timestamp
+    })),
+    ...mySubs.map(s => ({
+      text: `${s.status} - ${s.taskTitle}`,
+      ts: new Date(s.submittedAt).getTime()
+    }))
+  ].sort((a, b) => b.ts - a.ts);
+
+  return (
+    <div style={{ padding: 20 }}>
+      <h1>Dashboard</h1>
+
+      <p>Total Tasks: {myTasks.length}</p>
+      <p>Submissions: {mySubs.length}</p>
+      <p>Earned: ${totalEarned}</p>
+      <p>Success: {successRate}%</p>
+      <p>Claimable: {claimable}</p>
+
+      <h2>Activity</h2>
+      {activity.map((a, i) => (
+        <p key={i}>{a.text}</p>
+      ))}
+
+      <h2>Submissions</h2>
+      {mySubs.map(s => (
+        <div key={s.id}>
+          <p>{s.taskTitle}</p>
+          <p>Status: {s.status}</p>
+
+          {s.confidence !== null && s.confidence !== undefined && (
+            <p>Confidence: {s.confidence}%</p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
