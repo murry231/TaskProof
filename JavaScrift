@@ -1,0 +1,438 @@
+import { useState, useEffect } from "react";
+
+// ── seed data ────────────────────────────────────────────────────────────────
+const SEED_TASKS = [
+  { id:"t1", title:"Build a REST API for user auth",    reward:180, status:"completed", category:"Development", deadline:"2026-05-15", poster:"0xA1b2...3C4d", createdAt:"2026-04-01" },
+  { id:"t2", title:"Design a SaaS landing page",        reward:120, status:"in-review", category:"Design",      deadline:"2026-05-20", poster:"0xA1b2...3C4d", createdAt:"2026-04-03" },
+  { id:"t3", title:"Write a smart contract audit",      reward:300, status:"open",      category:"Audit",       deadline:"2026-06-01", poster:"0xDead...Beef", createdAt:"2026-04-05" },
+  { id:"t4", title:"Research DeFi yield strategies",    reward:80,  status:"completed", category:"Research",    deadline:"2026-05-10", poster:"0xA1b2...3C4d", createdAt:"2026-04-07" },
+  { id:"t5", title:"Audit Uniswap V3 fee calculations", reward:200, status:"open",      category:"Audit",       deadline:"2026-06-10", poster:"0xDead...Beef", createdAt:"2026-04-09" },
+];
+const SEED_SUBS = [
+  { id:"s1", taskId:"t1", taskTitle:"Build a REST API for user auth",    reward:180, type:"url",  proof:"https://github.com/worker/auth-api",      status:"approved", confidence:91, submittedAt:"2026-04-10" },
+  { id:"s2", taskId:"t2", taskTitle:"Design a SaaS landing page",        reward:120, type:"url",  proof:"https://figma.com/file/xyz/landing",      status:"pending",  confidence:null, submittedAt:"2026-04-11" },
+  { id:"s3", taskId:"t3", taskTitle:"Write a smart contract audit",      reward:300, type:"text", proof:"Found 2 vulns: missing access control…",  status:"rejected", confidence:72, submittedAt:"2026-04-12" },
+  { id:"s4", taskId:"t4", taskTitle:"Research DeFi yield strategies",    reward:80,  type:"text", proof:"Top 5: Aave, Curve, Convex, Yearn, GMX…", status:"paid",     confidence:84, submittedAt:"2026-04-13" },
+  { id:"s5", taskId:"t5", taskTitle:"Audit Uniswap V3 fee calculations", reward:200, type:"url",  proof:"https://github.com/worker/uni-audit",     status:"approved", confidence:95, submittedAt:"2026-04-14" },
+];
+const SEED_PAYMENTS = [
+  { id:"p1", subId:"s1", taskTitle:"Build a REST API for user auth",    amount:180, txHash:"0xabc123…def456", timestamp: Date.now() - 86400000 * 2 },
+  { id:"p2", subId:"s4", taskTitle:"Research DeFi yield strategies",    amount:80,  txHash:"0x789abc…123def", timestamp: Date.now() - 86400000 * 1 },
+];
+
+const WALLET = "0xA1b2...3C4d";
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+const shortHash = h => h ? `${h.slice(0,8)}…${h.slice(-5)}` : "";
+const fmt       = ts => new Date(ts).toLocaleDateString("en-US", { month:"short", day:"numeric" });
+const fmtFull   = ts => new Date(ts).toLocaleString("en-US", { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" });
+
+function useStore(key, seed) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    window.storage.get(key)
+      .then(r => setData(r?.value ? JSON.parse(r.value) : seed))
+      .catch(() => setData(seed));
+  }, []);
+  return data;
+}
+
+// ── design tokens ─────────────────────────────────────────────────────────────
+const statusMeta = {
+  open:       { label:"Open",       bg:"bg-emerald-500/15 text-emerald-400 border-emerald-500/25" },
+  "in-review":{ label:"In Review",  bg:"bg-yellow-500/15  text-yellow-400  border-yellow-500/25"  },
+  completed:  { label:"Completed",  bg:"bg-blue-500/15    text-blue-400    border-blue-500/25"    },
+  approved:   { label:"Approved",   bg:"bg-emerald-500/15 text-emerald-400 border-emerald-500/25" },
+  pending:    { label:"Pending",    bg:"bg-yellow-500/15  text-yellow-400  border-yellow-500/25"  },
+  rejected:   { label:"Rejected",   bg:"bg-red-500/15     text-red-400     border-red-500/25"     },
+  paid:       { label:"Paid ✓",     bg:"bg-blue-500/15    text-blue-400    border-blue-500/25"    },
+};
+const catColor = {
+  Development:"bg-violet-500/15 text-violet-400",
+  Design:     "bg-pink-500/15   text-pink-400",
+  Audit:      "bg-amber-500/15  text-amber-400",
+  Research:   "bg-teal-500/15   text-teal-400",
+  Writing:    "bg-sky-500/15    text-sky-400",
+  Other:      "bg-gray-500/15   text-gray-400",
+};
+
+const Chip = ({ label, cls }) => (
+  <span className={`text-xs px-2.5 py-0.5 rounded-full font-medium border ${cls}`}>{label}</span>
+);
+const StatusChip = ({ s }) => {
+  const m = statusMeta[s] || statusMeta.open;
+  return <Chip label={m.label} cls={m.bg}/>;
+};
+
+// ── stat card ────────────────────────────────────────────────────────────────
+function StatCard({ icon, label, value, sub, accent }) {
+  return (
+    <div className="bg-gray-800/50 border border-gray-700/60 rounded-2xl p-5 flex items-start gap-4">
+      <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${accent}`}>{icon}</div>
+      <div>
+        <p className="text-gray-400 text-xs mb-0.5">{label}</p>
+        <p className="text-white font-bold text-2xl leading-none">{value}</p>
+        {sub && <p className="text-gray-500 text-xs mt-1">{sub}</p>}
+      </div>
+    </div>
+  );
+}
+
+// ── mini bar chart ────────────────────────────────────────────────────────────
+function MiniBar({ label, value, max, color }) {
+  const pct = max ? Math.round((value / max) * 100) : 0;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex justify-between text-xs">
+        <span className="text-gray-400">{label}</span>
+        <span className="text-white font-medium">{value}</span>
+      </div>
+      <div className="w-full bg-gray-700 rounded-full h-1.5">
+        <div className={`h-1.5 rounded-full transition-all duration-700 ${color}`} style={{ width:`${pct}%` }}/>
+      </div>
+    </div>
+  );
+}
+
+// ── activity dot ─────────────────────────────────────────────────────────────
+function Activity({ items }) {
+  return (
+    <div className="space-y-0">
+      {items.map((item, i) => (
+        <div key={i} className="flex gap-3 items-start group">
+          <div className="flex flex-col items-center">
+            <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${item.color}`}/>
+            {i < items.length - 1 && <div className="w-px flex-1 bg-gray-800 mt-1" style={{ minHeight:24 }}/>}
+          </div>
+          <div className="pb-4">
+            <p className="text-gray-200 text-sm leading-snug">{item.text}</p>
+            <p className="text-gray-600 text-xs mt-0.5">{item.time}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── task row ──────────────────────────────────────────────────────────────────
+function TaskRow({ task }) {
+  const isOwn = task.poster === WALLET;
+  return (
+    <div className="flex items-center gap-3 py-3 border-b border-gray-800 last:border-0">
+      <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0 ${catColor[task.category] || catColor.Other}`}>
+        {{Development:"⚙️",Design:"🎨",Audit:"🔍",Research:"📊",Writing:"✍️"}[task.category] || "📋"}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-white text-sm font-medium truncate">{task.title}</p>
+        <p className="text-gray-500 text-xs mt-0.5">{isOwn ? "Posted by you" : `by ${task.poster}`} · due {task.deadline}</p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="text-emerald-400 font-bold text-sm">{task.reward}</span>
+        <span className="text-gray-600 text-xs">USDC</span>
+        <StatusChip s={task.status}/>
+      </div>
+    </div>
+  );
+}
+
+// ── submission row ────────────────────────────────────────────────────────────
+function SubRow({ sub }) {
+  return (
+    <div className="flex items-center gap-3 py-3 border-b border-gray-800 last:border-0">
+      <div className={`w-2 h-2 rounded-full shrink-0 mt-1 ${sub.status==="approved"||sub.status==="paid"?"bg-emerald-400":sub.status==="rejected"?"bg-red-400":"bg-yellow-400"}`}/>
+      <div className="flex-1 min-w-0">
+        <p className="text-white text-sm font-medium truncate">{sub.taskTitle}</p>
+        <div className="flex items-center gap-2 mt-0.5">
+          <p className="text-gray-500 text-xs">{sub.type === "url" ? "🔗 Link" : "✏️ Text"} · {sub.submittedAt}</p>
+          {sub.confidence && (
+            <span className="text-gray-600 text-xs">· {sub.confidence}% confidence</span>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className={`font-bold text-sm ${sub.status==="paid"?"text-blue-400":"text-emerald-400"}`}>{sub.reward}</span>
+        <span className="text-gray-600 text-xs">USDC</span>
+        <StatusChip s={sub.status}/>
+      </div>
+    </div>
+  );
+}
+
+// ── main ──────────────────────────────────────────────────────────────────────
+export default function App() {
+  const tasks    = useStore("tp-tasks",    SEED_TASKS);
+  const subs     = useStore("tp-subs",     SEED_SUBS);
+  const payments = useStore("tp-payments", SEED_PAYMENTS);
+  const [activeTab, setTab] = useState("overview");
+
+  if (!tasks || !subs || !payments) return (
+    <div className="min-h-screen bg-gray-950 flex items-center justify-center gap-3 text-gray-400 text-sm">
+      <svg className="animate-spin w-5 h-5" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeOpacity=".25"/>
+        <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="3" strokeLinecap="round"/>
+      </svg>
+      Loading dashboard…
+    </div>
+  );
+
+  // ── derived stats ────────────────────────────────────────────────────────
+  const myTasks     = tasks.filter(t => t.poster === WALLET);
+  const myOpen      = myTasks.filter(t => t.status === "open").length;
+  const myCompleted = myTasks.filter(t => t.status === "completed").length;
+
+  const myApproved  = subs.filter(s => s.status === "approved" || s.status === "paid");
+  const myRejected  = subs.filter(s => s.status === "rejected");
+  const myPending   = subs.filter(s => s.status === "pending");
+  const totalEarned = payments.reduce((a, p) => a + p.amount, 0);
+  const claimable   = myApproved.filter(s => s.status === "approved").reduce((a,s) => a+s.reward, 0);
+  const successRate = subs.length ? Math.round(((myApproved.length) / subs.length) * 100) : 0;
+
+  // ── activity feed ─────────────────────────────────────────────────────────
+  const activityFeed = [
+    ...payments.map(p => ({ text:`Received ${p.amount} USDC for "${p.taskTitle}"`, time: fmtFull(p.timestamp), color:"bg-emerald-400" })),
+    ...myApproved.filter(s=>s.status==="approved").map(s => ({ text:`Submission approved — "${s.taskTitle}"`, time:s.submittedAt, color:"bg-violet-400" })),
+    ...myRejected.map(s => ({ text:`Submission rejected — "${s.taskTitle}"`, time:s.submittedAt, color:"bg-red-400" })),
+    ...myPending.map(s  => ({ text:`Work submitted — "${s.taskTitle}" awaiting ARC`, time:s.submittedAt, color:"bg-yellow-400" })),
+    ...myTasks.map(t   => ({ text:`Task posted — "${t.title}"`, time:t.createdAt, color:"bg-gray-500" })),
+  ].sort((a,b) => b.time > a.time ? 1 : -1).slice(0, 8);
+
+  const TABS = ["overview","tasks","submissions","earnings"];
+
+  return (
+    <div className="min-h-screen bg-gray-950 text-white">
+      {/* nav */}
+      <nav className="border-b border-gray-800 px-6 py-4 flex items-center gap-3 sticky top-0 bg-gray-950/95 backdrop-blur z-30">
+        <div className="w-7 h-7 bg-violet-600 rounded-lg flex items-center justify-center font-bold text-sm">T</div>
+        <span className="font-bold text-lg">TaskProof</span>
+        <span className="text-gray-600">/</span>
+        <span className="text-sm font-medium">Dashboard</span>
+        <div className="ml-auto flex items-center gap-2 bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5">
+          <div className="w-2 h-2 bg-emerald-400 rounded-full"/>
+          <span className="text-gray-300 text-xs font-mono">{WALLET}</span>
+        </div>
+      </nav>
+
+      <div className="max-w-5xl mx-auto px-4 py-8">
+        {/* greeting */}
+        <div className="mb-8">
+          <h1 className="text-2xl font-bold">Good morning 👋</h1>
+          <p className="text-gray-400 text-sm mt-1">
+            You have <span className="text-yellow-400 font-medium">{myPending.length} submission{myPending.length!==1?"s":""} pending review</span>
+            {claimable > 0 && <> and <span className="text-emerald-400 font-medium">{claimable} USDC ready to claim</span></>}.
+          </p>
+        </div>
+
+        {/* stat cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
+          <StatCard icon="📋" label="Tasks Posted"  value={myTasks.length}  sub={`${myOpen} open · ${myCompleted} done`} accent="bg-violet-500/15"/>
+          <StatCard icon="📬" label="Submissions"   value={subs.length}     sub={`${myApproved.length} approved`}        accent="bg-blue-500/15"/>
+          <StatCard icon="💰" label="Total Earned"  value={`$${totalEarned}`} sub={`${payments.length} payments`}        accent="bg-emerald-500/15"/>
+          <StatCard icon="✅" label="Success Rate"  value={`${successRate}%`} sub={`${myRejected.length} rejected`}      accent="bg-amber-500/15"/>
+        </div>
+
+        {/* tabs */}
+        <div className="flex gap-1 bg-gray-800/80 rounded-xl p-1 mb-6 w-fit overflow-x-auto">
+          {TABS.map(t => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium capitalize transition-all whitespace-nowrap
+                ${activeTab===t ? "bg-violet-600 text-white shadow" : "text-gray-400 hover:text-white"}`}>
+              {{ overview:"🗂 Overview", tasks:"📋 Tasks", submissions:"📬 Submissions", earnings:"💰 Earnings" }[t]}
+            </button>
+          ))}
+        </div>
+
+        {/* ── Overview ── */}
+        {activeTab === "overview" && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* left col */}
+            <div className="lg:col-span-2 space-y-5">
+              {/* recent tasks */}
+              <div className="bg-gray-800/40 border border-gray-700 rounded-2xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-gray-800 flex items-center justify-between">
+                  <p className="text-white font-semibold text-sm">Recent Tasks</p>
+                  <button onClick={()=>setTab("tasks")} className="text-violet-400 text-xs hover:text-violet-300">View all →</button>
+                </div>
+                <div className="px-5">{tasks.slice(0,4).map(t=><TaskRow key={t.id} task={t}/>)}</div>
+              </div>
+              {/* recent submissions */}
+              <div className="bg-gray-800/40 border border-gray-700 rounded-2xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-gray-800 flex items-center justify-between">
+                  <p className="text-white font-semibold text-sm">Recent Submissions</p>
+                  <button onClick={()=>setTab("submissions")} className="text-violet-400 text-xs hover:text-violet-300">View all →</button>
+                </div>
+                <div className="px-5">{subs.slice(0,4).map(s=><SubRow key={s.id} sub={s}/>)}</div>
+              </div>
+            </div>
+
+            {/* right col */}
+            <div className="space-y-5">
+              {/* claimable */}
+              {claimable > 0 && (
+                <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-5">
+                  <p className="text-emerald-300 text-xs font-semibold uppercase tracking-wider mb-1">Ready to Claim</p>
+                  <p className="text-emerald-400 font-bold text-3xl">{claimable} <span className="text-lg">USDC</span></p>
+                  <p className="text-gray-400 text-xs mt-1">{myApproved.filter(s=>s.status==="approved").length} approved submission{myApproved.filter(s=>s.status==="approved").length!==1?"s":""}</p>
+                </div>
+              )}
+
+              {/* breakdown */}
+              <div className="bg-gray-800/40 border border-gray-700 rounded-2xl p-5 space-y-4">
+                <p className="text-white font-semibold text-sm">Submission Breakdown</p>
+                <MiniBar label="Approved" value={myApproved.length} max={subs.length} color="bg-emerald-500"/>
+                <MiniBar label="Pending"  value={myPending.length}  max={subs.length} color="bg-yellow-500"/>
+                <MiniBar label="Rejected" value={myRejected.length} max={subs.length} color="bg-red-500"/>
+              </div>
+
+              {/* activity */}
+              <div className="bg-gray-800/40 border border-gray-700 rounded-2xl p-5">
+                <p className="text-white font-semibold text-sm mb-4">Activity</p>
+                <Activity items={activityFeed.slice(0,6)}/>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Tasks tab ── */}
+        {activeTab === "tasks" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-3 gap-3">
+              {[["My Posted",myTasks.length,"bg-violet-500/15","text-violet-400"],
+                ["Open",     myOpen,        "bg-emerald-500/15","text-emerald-400"],
+                ["Completed",myCompleted,   "bg-blue-500/15",   "text-blue-400"],
+              ].map(([l,v,bg,tc])=>(
+                <div key={l} className={`border border-gray-700 rounded-xl p-4 ${bg}`}>
+                  <p className="text-gray-400 text-xs mb-1">{l}</p>
+                  <p className={`text-2xl font-bold ${tc}`}>{v}</p>
+                </div>
+              ))}
+            </div>
+            <div className="bg-gray-800/40 border border-gray-700 rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-gray-800">
+                <p className="text-white font-semibold text-sm">All Tasks</p>
+              </div>
+              <div className="px-5">{tasks.map(t=><TaskRow key={t.id} task={t}/>)}</div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Submissions tab ── */}
+        {activeTab === "submissions" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[["Total",    subs.length,           "text-white"],
+                ["Approved", myApproved.length,     "text-emerald-400"],
+                ["Pending",  myPending.length,       "text-yellow-400"],
+                ["Rejected", myRejected.length,      "text-red-400"],
+              ].map(([l,v,c])=>(
+                <div key={l} className="bg-gray-800/50 border border-gray-700 rounded-xl p-4">
+                  <p className="text-gray-500 text-xs mb-1">{l}</p>
+                  <p className={`text-2xl font-bold ${c}`}>{v}</p>
+                </div>
+              ))}
+            </div>
+            <div className="bg-gray-800/40 border border-gray-700 rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-gray-800">
+                <p className="text-white font-semibold text-sm">All Submissions</p>
+              </div>
+              <div className="px-5">{subs.map(s=><SubRow key={s.id} sub={s}/>)}</div>
+            </div>
+
+            {/* verification status detail */}
+            <div className="bg-gray-800/40 border border-gray-700 rounded-2xl p-5">
+              <p className="text-white font-semibold text-sm mb-4">ARC Verification Detail</p>
+              <div className="space-y-3">
+                {subs.map(s => (
+                  <div key={s.id} className="flex items-center gap-3 bg-gray-900/60 rounded-xl px-4 py-3">
+                    <div className={`w-2 h-2 rounded-full shrink-0
+                      ${s.status==="approved"||s.status==="paid"?"bg-emerald-400":s.status==="rejected"?"bg-red-400":"bg-yellow-400"}`}/>
+                    <p className="text-gray-300 text-sm flex-1 truncate">{s.taskTitle}</p>
+                    {s.confidence ? (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="w-20 bg-gray-700 rounded-full h-1.5">
+                          <div className={`h-1.5 rounded-full ${s.status==="rejected"?"bg-red-500":"bg-emerald-500"}`}
+                               style={{ width:`${s.confidence}%` }}/>
+                        </div>
+                        <span className="text-gray-400 text-xs w-8 text-right">{s.confidence}%</span>
+                      </div>
+                    ) : <span className="text-gray-600 text-xs italic shrink-0">Awaiting</span>}
+                    <StatusChip s={s.status}/>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Earnings tab ── */}
+        {activeTab === "earnings" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {[["Total Earned",  `$${totalEarned}`,  "text-emerald-400","bg-emerald-500/10 border-emerald-500/20"],
+                ["Claimable",     `$${claimable}`,    "text-violet-400", "bg-violet-500/10  border-violet-500/20"],
+                ["Transactions",  payments.length,    "text-blue-400",   "bg-blue-500/10    border-blue-500/20"],
+              ].map(([l,v,c,bg])=>(
+                <div key={l} className={`border rounded-2xl p-5 ${bg}`}>
+                  <p className="text-gray-400 text-xs mb-1">{l}</p>
+                  <p className={`text-3xl font-bold ${c}`}>{v}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* payment log */}
+            <div className="bg-gray-800/40 border border-gray-700 rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-gray-800">
+                <p className="text-white font-semibold text-sm">Payment History</p>
+              </div>
+              {payments.length === 0
+                ? <p className="text-gray-500 text-sm text-center py-10">No payments yet.</p>
+                : <div className="divide-y divide-gray-800">
+                    {[...payments].reverse().map((p,i)=>(
+                      <div key={p.id} className="flex items-center gap-4 px-5 py-4">
+                        <div className="w-9 h-9 bg-emerald-500/15 border border-emerald-500/25 rounded-xl flex items-center justify-center text-base shrink-0">💸</div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-white text-sm font-medium truncate">{p.taskTitle}</p>
+                          <p className="text-gray-500 text-xs font-mono mt-0.5">{shortHash(p.txHash)}</p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-emerald-400 font-bold">{p.amount} USDC</p>
+                          <p className="text-gray-600 text-xs">{fmtFull(p.timestamp)}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+              }
+              {payments.length > 0 && (
+                <div className="px-5 py-4 border-t border-gray-700 flex justify-between">
+                  <span className="text-gray-400 text-sm">Total</span>
+                  <span className="text-emerald-400 font-bold">{totalEarned} USDC</span>
+                </div>
+              )}
+            </div>
+
+            {/* pending rewards */}
+            {myApproved.filter(s=>s.status==="approved").length > 0 && (
+              <div className="bg-gray-800/40 border border-gray-700 rounded-2xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-gray-800">
+                  <p className="text-white font-semibold text-sm">Unclaimed Rewards</p>
+                </div>
+                <div className="divide-y divide-gray-800">
+                  {myApproved.filter(s=>s.status==="approved").map(s=>(
+                    <div key={s.id} className="flex items-center gap-4 px-5 py-4">
+                      <div className="w-2 h-2 bg-violet-400 rounded-full shrink-0"/>
+                      <p className="text-gray-300 text-sm flex-1 truncate">{s.taskTitle}</p>
+                      <span className="text-emerald-400 font-bold text-sm shrink-0">{s.reward} USDC</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="px-5 py-4 border-t border-gray-700 flex justify-between">
+                  <span className="text-gray-400 text-sm">Ready to claim</span>
+                  <span className="text-emerald-400 font-bold">{claimable} USDC</span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
